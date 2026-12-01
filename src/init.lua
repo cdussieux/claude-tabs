@@ -122,6 +122,25 @@ local function pidProfile(pid)
   return pidCache[pid] or nil
 end
 
+local function pidAlive(pid)
+  local out = hs.execute("/bin/ps -p " .. math.tointeger(pid) .. " -o command=") or ""
+  return out:find(CLAUDE_APP .. "/Contents/MacOS/", 1, true) ~= nil
+end
+
+-- Running instances of a profile, from `ps` (not the app list, which can miss one).
+local function psPids(p)
+  local pids, exe = {}, CLAUDE_APP .. "/Contents/MacOS/Claude"
+  local out = hs.execute("/bin/ps -axo pid=,command=") or ""
+  for pid, cmd in out:gmatch("%s*(%d+) ([^\n]+)") do
+    local after = cmd:sub(#exe + 1, #exe + 1)
+    if cmd:sub(1, #exe) == exe and (after == "" or after == " ")
+      and profileForCommand(cmd) == p then
+      pids[#pids + 1] = tonumber(pid)
+    end
+  end
+  return pids
+end
+
 local function refresh()
   local seen = {}
   for _, app in ipairs(hs.application.applicationsForBundleID(BUNDLE)) do
@@ -145,6 +164,9 @@ local function refresh()
     end
   end
   for _, p in ipairs(profiles) do
+    -- The app list sometimes leaves out a Claude busy handling a link: an
+    -- instance still in `ps` is still running.
+    if not seen[p.id] and p.pid and pidAlive(p.pid) then seen[p.id] = { [p.pid] = true } end
     if not seen[p.id] then
       p.pid = nil
       -- Instance closed: nothing runs or waits any more; unread sessions stay unread.
@@ -674,7 +696,9 @@ end
 -- instances on the same data dir would fight over it.
 local function launch(p)
   refresh()
-  if p.pid then
+  local running = psPids(p)
+  if p.pid or #running > 0 then
+    p.pid = p.pid or running[1]
     log.i("not launching " .. p.id .. ": already running (pid " .. math.tointeger(p.pid) .. ")")
     return false
   end
