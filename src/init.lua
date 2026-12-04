@@ -387,7 +387,18 @@ local function projectDir(info)
   return dir
 end
 
+-- When a conversation line was written (s), from its "timestamp" (UTC). The
+-- file's date is not enough: opening an old session rewrites its files.
+local UTC_OFFSET = os.time() - os.time(os.date("!*t"))
+local function stampOf(line)
+  local y, mo, d, h, mi, se = line:match('"timestamp":"(%d+)%-(%d+)%-(%d+)T(%d+):(%d+):(%d+)')
+  if not y then return nil end
+  return os.time({ year = tonumber(y), month = tonumber(mo), day = tonumber(d),
+    hour = tonumber(h), min = tonumber(mi), sec = tonumber(se), isdst = false }) + UTC_OFFSET
+end
+
 -- Does the conversation end with Claude's final answer (or is it mid-turn)?
+-- Also: when its last message was written (s), if it says.
 local function endsWithAnswer(path)
   local f = io.open(path, "rb")
   if not f then return true end
@@ -399,8 +410,8 @@ local function endsWithAnswer(path)
   for line in s:gmatch("[^\n]+") do lines[#lines + 1] = line end
   for i = #lines, 1, -1 do
     local l = lines[i]
-    if l:find('"type":"assistant"', 1, true) then return l:find('"stop_reason":"end_turn"', 1, true) ~= nil end
-    if l:find('"type":"user"', 1, true) then return false end
+    if l:find('"type":"assistant"', 1, true) then return l:find('"stop_reason":"end_turn"', 1, true) ~= nil, stampOf(l) end
+    if l:find('"type":"user"', 1, true) then return false, stampOf(l) end
   end
   return true
 end
@@ -470,6 +481,8 @@ local function agentRunning(path, t, now)
   for i = #lines, 1, -1 do
     local l = lines[i]
     if l:find('"type":"assistant"', 1, true) then
+      local at = stampOf(l)
+      if at and now - at > AGENT_MAX then return false end   -- file only rewritten
       return not (l:find('"name":"SubagentHandback"', 1, true) or l:find('"stop_reason":"end_turn"', 1, true))
     end
   end
@@ -482,7 +495,11 @@ local function activity(info, now)
   if not dir then return false, 0, 0 end
   local main = dir .. "/" .. info.cli .. ".jsonl"
   local mt = mtime(main) or 0
-  local active = now - mt < MAIN_ACTIVE and not endsWithAnswer(main)
+  local active = false
+  if now - mt < MAIN_ACTIVE then
+    local answered, at = endsWithAnswer(main)
+    active = not answered and now - (at or mt) < MAIN_ACTIVE
+  end
   local agents, sub = 0, dir .. "/" .. info.cli .. "/subagents"
   for _, name in ipairs(listDir(sub)) do
     if name:match("%.jsonl$") then

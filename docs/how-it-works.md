@@ -92,8 +92,12 @@ question. Three things they miss, read from Claude's files instead:
   an agent ends with a `SubagentHandback` call (then its tool result) or a
   final answer (`"stop_reason":"end_turn"`). So Claude Tabs reads the last
   message from Claude in the file: anything else means the agent is still at
-  work, for at most 20 min after its last write (one killed or crashed never
-  hands back). `<folder>` is the session's `cwd` with every character other
+  work, for at most 20 min after its last message (one killed or crashed never
+  hands back). That time is the message's own `timestamp`, not the file's
+  date: opening an old session in Claude rewrites its files, and an agent cut
+  off weeks ago would look busy again. The main conversation counts as
+  mid-turn the same way: its last message, from you or a tool, less than a
+  minute old. `<folder>` is the session's `cwd` with every character other
   than a letter or digit turned into `-`; a session moved to another folder
   keeps its old one, so Claude Tabs falls back to looking for `<cli id>.jsonl`
   in every folder (then remembers it).
