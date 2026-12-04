@@ -77,6 +77,18 @@ return {
   usageRefresh = true,
   usageIdle = 120,
 
+  -- Sessions panel: the session button, a tab's badges and the menu bar icon
+  -- open a panel with one row per session (waiting / working / done). false:
+  -- plain menus instead.
+  panel = true,
+  -- Left alone this many seconds (no key, click or mouse move), the panel opens
+  -- by itself, larger, at the top right of the bar's screen: follow your
+  -- sessions from a distance. Any key or a click closes it. false: never.
+  panelWhenIdle = false,
+  -- A notification when a session is stopped by the usage limit, and when
+  -- that limit has reset. false: only the panel shows it.
+  limitNotifications = true,
+
   -- Session ring: your latest Code sessions, all accounts mixed, in a ring
   -- around the pointer; point at one and click (or press the shortcut again)
   -- to open it in its account. Each slice shows the session's state like the

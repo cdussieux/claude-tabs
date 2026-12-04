@@ -29,7 +29,7 @@ done
 
 echo "Lua"
 HS=/Applications/Hammerspoon.app/Contents/Frameworks/hs/hs
-for f in src/init.lua src/strings.lua src/ring.lua config.example.lua; do
+for f in src/init.lua src/strings.lua src/ring.lua src/panel.lua config.example.lua; do
   if pgrep -xq Hammerspoon && [ -x "$HS" ]; then
     for _ in 1 2 3; do  # hs refuses calls for a moment after a reload: retry
       out=$(perl -e 'alarm shift; exec @ARGV' 10 "$HS" -c "local f, e = loadfile('$PWD/$f'); return f and 'ok' or e" 2>&1)

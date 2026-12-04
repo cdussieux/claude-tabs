@@ -49,6 +49,10 @@ echo "Session ring"
 n=$(q 'return ClaudeTabs.ring and ClaudeTabs.ring.text() or "none"' | grep -c '^[0-9]')
 [ "$n" -ge 1 ] && ok "ring lists $n session(s)" || fail "ring: $(q 'return ClaudeTabs.ring and ClaudeTabs.ring.text() or "none"' | head -3)"
 
+echo "Sessions panel"
+r=$(q 'if not ClaudeTabs.panel then return "none" end local h = ClaudeTabs.panel.html() local n = select(2, h:gsub("class=.r.", "")) return (h:find("class=.box.") and "page " or "nopage ") .. n')
+case "$r" in page*) ok "panel page with ${r#page } row(s)" ;; *) fail "panel: $r" ;; esac
+
 echo "Hand-off command"
 CT="$HOME/.hammerspoon/claude-tabs/claude-tabs"
 n=$("$CT" accounts 2>/dev/null | awk 'NR > 1 && NF >= 3 && $3 ~ /running|closed/' | wc -l | tr -d ' ')

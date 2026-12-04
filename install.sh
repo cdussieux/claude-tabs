@@ -28,7 +28,7 @@ has_app com.anthropic.claudefordesktop || die "Claude Desktop is not installed: 
 # 1. The module (if it is already loaded, copying its files reloads it by itself)
 ALREADY=0; [ -f "$DEST/init.lua" ] && ALREADY=1
 mkdir -p "$DEST"
-cp "$SRC"/src/init.lua "$SRC"/src/strings.lua "$SRC"/src/ring.lua "$SRC"/src/hook.sh \
+cp "$SRC"/src/init.lua "$SRC"/src/strings.lua "$SRC"/src/ring.lua "$SRC"/src/panel.lua "$SRC"/src/hook.sh \
    "$SRC"/src/send-url.js "$SRC"/src/url-handler.js "$SRC"/src/claude-tabs "$DEST"/
 chmod +x "$DEST/hook.sh" "$DEST/claude-tabs"
 if [ ! -f "$DEST/config.lua" ]; then

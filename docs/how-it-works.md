@@ -4,7 +4,7 @@
 
 | Where | What |
 |---|---|
-| `~/.hammerspoon/claude-tabs/` | the module (`init.lua`, `strings.lua`), `config.lua`, `profiles.json` (the tabs), `hook.sh`, `send-url.js`, `url-handler.js`, the `claude-tabs` command, `accounts.tsv` (what `claude-tabs accounts` reads) and `handoff/` (briefs on their way) |
+| `~/.hammerspoon/claude-tabs/` | the module (`init.lua`, `strings.lua`, `ring.lua`, `panel.lua`), `config.lua`, `profiles.json` (the tabs), `hook.sh`, `send-url.js`, `url-handler.js`, the `claude-tabs` command, `accounts.tsv` (what `claude-tabs accounts` reads) and `handoff/` (briefs on their way) |
 | `~/.hammerspoon/init.lua` | a block between `-- >>> claude-tabs` and `-- <<< claude-tabs` that loads it |
 | `~/Applications/Claude Tabs/` | one launcher per account, and `Claude Tabs Link Router.app` |
 | `~/.claude/settings.json` | the hooks (first backup: `settings.json.bak-claude-tabs`) |
@@ -89,9 +89,11 @@ question. Three things they miss, read from Claude's files instead:
   ("the interface agent is still working, I'll pick up its report") while
   agents keep working; Claude shows it as busy, the `Stop` hook said done. Their
   transcripts are `~/.claude/projects/<folder>/<cli id>/subagents/agent-*.jsonl`;
-  one written in the last 3 min counts as at work. Their last line does not say
-  whether they are finished (it is often a tool result), so the date is the
-  only signal. `<folder>` is the session's `cwd` with every character other
+  an agent ends with a `SubagentHandback` call (then its tool result) or a
+  final answer (`"stop_reason":"end_turn"`). So Claude Tabs reads the last
+  message from Claude in the file: anything else means the agent is still at
+  work, for at most 20 min after its last write (one killed or crashed never
+  hands back). `<folder>` is the session's `cwd` with every character other
   than a letter or digit turned into `-`; a session moved to another folder
   keeps its old one, so Claude Tabs falls back to looking for `<cli id>.jsonl`
   in every folder (then remembers it).
@@ -166,6 +168,33 @@ session to report back to the sender.
 ~/.hammerspoon/claude-tabs/claude-tabs accounts
 ~/.hammerspoon/claude-tabs/claude-tabs handoff --to perso "Say hello"
 ```
+
+## Sessions panel
+
+`src/panel.lua`, built by `init.lua` with what it needs (each account's
+session view, how to open or drop a session, the strings). It is an
+`hs.webview` (HTML, light or dark with the system) under the button clicked,
+inside that button's screen; its height follows its content. Rows come from
+the same view as the tab badges (`p.view`), so they always agree. While it is
+open, clicks elsewhere go through and leave it open (it floats above the
+windows); the same button again (`toggle`), its × or opening a session closes
+it. Opened large by `panelWhenIdle`, an event tap also closes it on any key.
+Nothing runs while it is closed. When the sessions' states
+change (`draw` compares a short signature of every view), an open panel is
+redrawn, and scripts registered with `ClaudeTabs.onChange(fn)` are told.
+`ClaudeTabs.sessionList()` gives the same rows as plain data.
+
+A turn that ends with no hook (the usage limit, an error, Claude Tabs not
+running) still counts: a session whose `lastTurnEdgeAt` is after its
+`lastFocusedAt` ended a turn you have not opened. If the conversation's last
+message from Claude is "You've hit your 5-hour limit · resets 5:10pm", or the
+turn was cut after the "Usage limit reached" warning, the session is listed
+first, in red, with the reset time (read once per file change), and a
+notification is sent once, then once more when the reset time has passed.
+
+A scheduled task starts a new session at each run (`scheduledTaskId` in the
+session file). Of its finished runs only the latest is listed; an older run
+that still works or waits for you stays.
 
 ## Session ring
 

@@ -309,14 +309,15 @@ end
 --  - the session files of the last 24 h (re-read only when they changed):
 --    title, and the summary Claude writes after each turn, which says when
 --    the session is blocked and what it needs from you;
---  - the dates of each session's conversation files in ~/.claude/projects:
---    a background agent whose file was written in the last 3 min is at work.
+--  - each session's conversation files in ~/.claude/projects: a background
+--    agent is at work until it hands its report back (SubagentHandback) or
+--    ends its turn, and for at most AGENT_MAX after its last write.
 -- p.view lists the sessions to show: { state, at, title, why, id, agents, p }.
 ---------------------------------------------------------------------------
 
 local PROJECTS = HOME .. "/.claude/projects"
 local RECENT_MS = (cfg.waitingMaxAge or 86400) * 1000
-local AGENT_ACTIVE = 180   -- seconds
+local AGENT_MAX = 1200     -- seconds: an agent silent this long has stopped
 local MAIN_ACTIVE = 60     -- seconds
 local DISMISS_KEY = "claudeTabs.dismissed"
 local dismissed = {}       -- session id -> lastTurnEdgeAt of the turn you dropped
@@ -355,6 +356,8 @@ local function decodeSession(path)
     title = nonEmpty(d.title) or (cwd and cwd:match("([^/]+)/?$")) or "?",
     cwd = cwd,
     edge = tonumber(d.lastTurnEdgeAt) or 0,
+    focused = tonumber(d.lastFocusedAt) or 0,
+    task = nonEmpty(d.scheduledTaskId),
     activity = tonumber(d.lastActivityAt) or 0,
     archived = d.isArchived == true,
     needs = fresh and (nonEmpty(sum.needs_action)
@@ -402,6 +405,77 @@ local function endsWithAnswer(path)
   return true
 end
 
+-- Was the last turn stopped by the account's usage limit? (No hook says so.)
+-- Claude ends it with "You've hit your 5-hour limit · resets 5:10pm (…)", or
+-- the turn is cut off after the "Usage limit reached" warning.
+-- Returns false, or { kind = "5-hour", resets = "5:10pm", at = s or nil }.
+local limitCache = {}   -- conversation file -> { mtime, hit }
+
+-- "5:10pm" said at `said` (s): the next such time after it.
+local function resetTime(txt, said)
+  local h, m, ap = (txt or ""):match("(%d+):?(%d*)%s*([ap]m)")
+  if not h then return nil end
+  h, m = tonumber(h) % 12 + (ap == "pm" and 12 or 0), tonumber(m) or 0
+  local d = os.date("*t", said)
+  d.hour, d.min, d.sec = h, m, 0
+  local t = os.time(d)
+  if t < said then t = t + 86400 end
+  return t
+end
+
+local function cutByLimit(path, mt)
+  local c = limitCache[path]
+  if c and c.mtime == mt then return c.hit end
+  local hit = false
+  local f = io.open(path, "rb")
+  if f then
+    local size = f:seek("end")
+    f:seek("set", math.max(0, size - 32768))
+    local s = f:read("a") or ""
+    f:close()
+    local lines = {}
+    for line in s:gmatch("[^\n]+") do lines[#lines + 1] = line end
+    for i = #lines, 1, -1 do
+      local l = lines[i]
+      if l:find('"type":"assistant"', 1, true) then
+        local msg = l:match("You've hit your ([^\"]-limit[^\"]*)")
+        if msg then
+          local resets = msg:match("resets ([%d:]+%s*[ap]m)")
+          hit = { kind = msg:match("^(.-) limit") or "", resets = resets,
+            at = resetTime(resets, (mt or os.time()) - 60) }
+        end
+        break
+      elseif l:find('"type":"user"', 1, true) then
+        if l:find("Usage limit reached", 1, true) then hit = { kind = "", resets = nil } end
+        if hit or not l:find('"tool_result"', 1, true) then break end
+      end
+    end
+  end
+  limitCache[path] = { mtime = mt, hit = hit }
+  return hit
+end
+
+-- Is this background agent still at work? Its last message from Claude says:
+-- a hand-back or a final answer ends it; anything else means more to come.
+local function agentRunning(path, t, now)
+  if not t or now - t > AGENT_MAX then return false end
+  local f = io.open(path, "rb")
+  if not f then return false end
+  local size = f:seek("end")
+  f:seek("set", math.max(0, size - 65536))
+  local s = f:read("a") or ""
+  f:close()
+  local lines = {}
+  for line in s:gmatch("[^\n]+") do lines[#lines + 1] = line end
+  for i = #lines, 1, -1 do
+    local l = lines[i]
+    if l:find('"type":"assistant"', 1, true) then
+      return not (l:find('"name":"SubagentHandback"', 1, true) or l:find('"stop_reason":"end_turn"', 1, true))
+    end
+  end
+  return true   -- nothing from Claude yet: just started
+end
+
 -- Main conversation mid-turn?, background agents at work, last write (s).
 local function activity(info, now)
   local dir = projectDir(info)
@@ -413,7 +487,7 @@ local function activity(info, now)
   for _, name in ipairs(listDir(sub)) do
     if name:match("%.jsonl$") then
       local t = mtime(sub .. "/" .. name)
-      if t and now - t < AGENT_ACTIVE then agents = agents + 1 end
+      if agentRunning(sub .. "/" .. name, t, now) then agents = agents + 1 end
       if t and t > mt then mt = t end
     end
   end
@@ -441,6 +515,13 @@ local function buildView(p)
       end
     end
   end
+  -- The session shown in the window: the one focused last (focusing rewrites
+  -- its file, so it is among the recent ones).
+  local shown, best = nil, 0
+  for path in pairs(candidates) do
+    local k = decodeSession(path)
+    if k and k.focused > best then shown, best = path, k.focused end
+  end
   for path in pairs(candidates) do
     local k = decodeSession(path)
     local cli = cliOf[path]
@@ -448,7 +529,7 @@ local function buildView(p)
     if k and not k.archived then
       local active, agents, last = activity(k, now)
       if h and last * 1000 > (h.alive or 0) then h.alive = last * 1000 end
-      local e = { id = k.id, title = k.title, agents = agents, p = p, detail = k.detail }
+      local e = { id = k.id, title = k.title, agents = agents, p = p, detail = k.detail, task = k.task }
       if h and h.state == "attention" then
         e.state, e.at, e.why = "attention", h.at, S.whyPermission
       elseif (h and h.state == "working") or active or agents > 0 then
@@ -458,8 +539,35 @@ local function buildView(p)
         e.state, e.at, e.why, e.edge = "attention", k.edge, k.needs, k.edge
       elseif h and h.state == "done" then
         e.state, e.at, e.why = "done", h.at, k.detail
+      elseif k.edge > k.focused and k.edge > nowms - RECENT_MS and dismissed[k.id] ~= k.edge
+          and path ~= shown then
+        -- Its last turn ended (no hook said so: stopped by the usage limit,
+        -- by an error, or Claude Tabs was not running) and was not opened since.
+        local dir = projectDir(k)
+        local conv = dir and dir .. "/" .. k.cli .. ".jsonl"
+        local limit = conv and cutByLimit(conv, mtime(conv))
+        if limit then
+          e.state, e.limit = "attention", limit
+          e.why = limit.at and (limit.at <= now and S.limitReady(limit.kind, limit.resets, limit.at)
+            or S.limitUntil(limit.kind, limit.resets, limit.at)) or S.whyLimit
+        else
+          e.state, e.why = "done", k.detail
+        end
+        e.at, e.edge = k.edge, k.edge
       end
       if e.state then view[#view + 1] = e end
+    end
+  end
+  -- A scheduled task starts a new session each run: of its finished runs, show
+  -- only the latest (older runs still show while they work or wait for you).
+  local latest = {}
+  for _, e in ipairs(view) do
+    if e.task and (e.at or 0) > (latest[e.task] or 0) then latest[e.task] = e.at or 0 end
+  end
+  for i = #view, 1, -1 do
+    local e = view[i]
+    if e.task and e.state == "done" and not e.limit and (e.at or 0) < latest[e.task] then
+      table.remove(view, i)
     end
   end
   -- Sessions the hooks know of, whose file was not found (yet).
@@ -1214,16 +1322,15 @@ local function sessionsMenu(p, at)
   end, at)
 end
 
--- (at: where to open it, for tests; else under the mouse)
+-- The sessions panel (panel.lua), all accounts or one; at: its anchor, else
+-- under the mouse. The menus stay for checks (M.menuText) and the tab menu.
 function M.queueMenu(at)
-  popup(function(reopen)
-    buildViews()
-    return queueItems(reopen)
-  end, at)
+  if M.panel then M.panel.toggle(at) else popup(function(reopen) buildViews(); return queueItems(reopen) end, at) end
 end
 
 function M.sessionsMenu(id, at)
-  if byId[id] then sessionsMenu(byId[id], at) end
+  if not byId[id] then return end
+  if M.panel then M.panel.toggle(at, id) else sessionsMenu(byId[id], at) end
 end
 
 -- The text of a menu ("queue", or a tab's id), for checks.
@@ -1251,6 +1358,20 @@ function M.openSession(profileId, sessionId)
   whenRunning(p, function()
     M.sendLink("claude://code/continue?session=" .. sessionId, p.id, true)
   end, function() hs.alert.show(S.notRunning) end)
+end
+
+-- Take a session off the lists (from another script): a waiting one
+-- until its next turn, a finished one as read.
+function M.dismissEntry(profileId, sessionId)
+  local p = byId[profileId]
+  if not p or not sessionId then return end
+  for _, e in ipairs(p.view or {}) do
+    if e.id == sessionId and e.edge then M.dismiss(p.id, sessionId, e.edge); return end
+  end
+  for cli, h in pairs(p.sessions) do
+    if h.file and h.file:find(sessionId, 1, true) and h.state == "done" then p.sessions[cli] = nil end
+  end
+  saveSessions(); buildView(p); draw()
 end
 
 -- Drop a waiting session from the lists until its next turn.
@@ -1339,8 +1460,10 @@ local function onBarClick(_, msg, _, x, _)
     hs.timer.doAfter(0, function() M.addProfile() end)
     return
   end
+  local bar = zone().bar
+  local under = { x = bar.x + x, y = bar.y + bar.h }
   if queueW > 0 and x >= zone().bar.w - PLUS_W - queueW then
-    hs.timer.doAfter(0, function() M.queueMenu() end)
+    hs.timer.doAfter(0, function() M.queueMenu(under) end)
     return
   end
   -- Right-click (or ctrl-click) on a tab: its menu.
@@ -1353,7 +1476,7 @@ local function onBarClick(_, msg, _, x, _)
   local hb = hitBadges[math.floor(x / tabWidth()) + 1]
   if hb and x >= hb[1] and x <= hb[2] then
     local p = profiles[math.floor(x / tabWidth()) + 1]
-    hs.timer.doAfter(0, function() sessionsMenu(p) end)
+    hs.timer.doAfter(0, function() M.sessionsMenu(p.id, under) end)
     return
   end
   local now = hs.timer.secondsSinceEpoch()
@@ -1559,18 +1682,43 @@ local function drawMenubar()
   if done > 0 then title = title .. hs.styledtext.new(" " .. done, { color = COLORS.done, font = font }) end
   if att > 0 then title = title .. hs.styledtext.new(" " .. att, { color = COLORS.attention, font = font }) end
   menubar:setTitle(title)
-  -- After folding a section, the menu comes back as a pop-up under the icon.
-  local function reopen()
+  -- Click: the sessions panel. ⌥-click (or its "More…"): the menu (accounts, settings).
+  local function under()
     local f = menubar:frame()
-    popup(menubarItems, f and { x = f.x, y = f.y + f.h } or nil)
+    return f and { x = f.x + f.w / 2, y = f.y + f.h } or nil
   end
-  menubar:setMenu(function() return menubarItems(reopen) end)
+  if M.panel then
+    menubar:setMenu(nil)
+    menubar:setClickCallback(function(mods)
+      if mods and (mods.alt or mods.ctrl) then M.moreMenu(under()) else M.panel.toggle(under()) end
+    end)
+  else
+    menubar:setMenu(function() return menubarItems() end)
+  end
+end
+
+-- The panel as it opens when the Mac is left alone (if there is anything to show).
+function M.showIdlePanel()
+  if not M.panel then return false end
+  buildViews()
+  local any = false
+  for _, p in ipairs(profiles) do if p.view and #p.view > 0 then any = true end end
+  if not any then return false end
+  local bar = zone().bar
+  M.panel.open({ x = bar.x + bar.w, y = bar.y + bar.h }, nil, { big = true })
+  return true
+end
+
+-- The menu bar's menu, as a pop-up (from the panel's "More…" or ⌥-click).
+function M.moreMenu(at)
+  popup(menubarItems, at)
 end
 
 menubarItems = function(reopen)
   buildViews()
-  local items = queueItems(reopen)
-  items[#items + 1] = { title = "-" }
+  -- The sessions themselves are in the panel; without it, in this menu.
+  local items = M.panel and {} or queueItems(reopen)
+  if #items > 0 then items[#items + 1] = { title = "-" } end
   for i, p in ipairs(profiles) do
     local st = stateText(p)
     if st == "" then st = countsText(p) end
@@ -1839,10 +1987,64 @@ local function onHandoff(_, params)
   whenRunning(p, send, function() result(false, p.label .. " did not start") end)
 end
 
+-- Other scripts can be told when the sessions' states change: ClaudeTabs.onChange(fn).
+M.listeners = {}
+function M.onChange(fn) M.listeners[#M.listeners + 1] = fn end
+
+local lastSig
+-- A session stopped by the usage limit: say so once, then again when the
+-- limit has reset and it can be relaunched. A click opens it.
+local LIMIT_KEY = "claudeTabs.limitNotified"
+local limitNotified = hs.settings.get(LIMIT_KEY) or {}
+
+local function notifyLimits()
+  if cfg.limitNotifications == false then return end
+  local changed, keep = false, {}
+  for _, p in ipairs(profiles) do
+    for _, e in ipairs(p.view or {}) do
+      if e.limit and e.id then
+        local ready = e.limit.at and e.limit.at <= hs.timer.secondsSinceEpoch()
+        local key = e.id .. "@" .. tostring(e.edge) .. (ready and ":ready" or "")
+        keep[key] = true
+        if not limitNotified[key] then
+          limitNotified[key], changed = true, true
+          local pid, sid = p.id, e.id
+          hs.notify.new(function() M.openSession(pid, sid) end, {
+            title = e.title, subTitle = p.label .. " · " .. (ready and S.limitResetTitle or S.secLimit),
+            informativeText = e.why, withdrawAfter = 0,
+          }):send()
+        end
+      end
+    end
+  end
+  for k in pairs(limitNotified) do
+    local base = k:gsub(":ready$", "")
+    if not keep[k] and not keep[base] and not keep[base .. ":ready"] then limitNotified[k], changed = nil, true end
+  end
+  if changed then hs.settings.set(LIMIT_KEY, limitNotified) end
+end
+
+local function notifyChange()
+  local sig = {}
+  for _, p in ipairs(profiles) do
+    for _, e in ipairs(p.view or {}) do
+      sig[#sig + 1] = table.concat({ e.id or e.title, e.state, e.agents or 0, e.why or "" }, "|")
+    end
+  end
+  table.sort(sig)
+  local s = table.concat(sig, "\n")
+  if s == lastSig then return end
+  lastSig = s
+  notifyLimits()
+  if M.panel then M.panel.refresh() end
+  for _, fn in ipairs(M.listeners) do pcall(fn) end
+end
+
 draw = function()
   drawBar()
   drawMenubar()
   writeAccounts()
+  notifyChange()
 end
 
 ---------------------------------------------------------------------------
@@ -2317,6 +2519,43 @@ function M.start()
   for id, edge in pairs(hs.settings.get(DISMISS_KEY) or {}) do dismissed[id] = tonumber(edge) end
   refresh()
 
+  -- The sessions panel (config.panel = false: the menus instead).
+  if cfg.panel ~= false then
+    M.panel = dofile(DIR .. "/panel.lua")({
+      entries = function(accountId)
+        buildViews()
+        local out = {}
+        for _, p in ipairs(profiles) do
+          if not accountId or p.id == accountId then
+            for _, e in ipairs(p.view or {}) do if e.id then out[#out + 1] = e end end
+          end
+        end
+        return out
+      end,
+      open = function(e) M.openSession(e.p.id, e.id) end,
+      dismiss = function(e) M.dismissEntry(e.p.id, e.id) end,
+      nextWaiting = function() M.nextWaiting() end,
+      more = function(at) M.moreMenu(at) end,
+      S = S, ago = agoText,
+    })
+    -- Left alone (no key, click or mouse move for panelWhenIdle seconds): the
+    -- panel opens by itself, larger, at the top right of the bar's screen, so
+    -- the sessions can be followed from a distance. Any key or a click closes
+    -- it. It opens once per absence. A 10 s check of the idle time (one
+    -- system call), nothing else.
+    local after = tonumber(cfg.panelWhenIdle)
+    if after and after > 0 then
+      local shown = false
+      M.idleTimer = hs.timer.doEvery(10, function()
+        local idle = hs.host.idleTime()
+        if idle < 10 then shown = false; return end
+        if shown or idle < after or M.panel.isOpen() then return end
+        shown = true
+        M.showIdlePanel()
+      end)
+    end
+  end
+
   local front = hs.application.frontmostApplication()
   if front and front:bundleID() == BUNDLE then
     local p = pidProfile(front:pid()); if p then activeId = p.id end
@@ -2562,6 +2801,21 @@ function M.state()
     end
   end
   return table.concat(out, "\n")
+end
+
+function M.colorOf(id) local p = byId[id]; return p and p.color end
+
+-- The sessions the tabs show, as plain data (for other scripts).
+function M.sessionList()
+  local out = {}
+  for _, p in ipairs(profiles) do
+    for _, e in ipairs(p.view or {}) do
+      out[#out + 1] = { account = p.id, label = p.label, color = p.color, id = e.id,
+        title = e.title, state = e.state, at = e.at, why = e.why, detail = e.detail,
+        agents = e.agents or 0, edge = e.edge }
+    end
+  end
+  return out
 end
 
 -- What the tabs show, per session: "team attention 3h  Marketing… — choisir…".

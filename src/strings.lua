@@ -2,6 +2,9 @@
 -- the "en" table.
 
 local function plural(n, one, many) return n > 1 and many or one end
+local FR_KIND = { ["5-hour"] = "de 5 h", weekly = "hebdomadaire" }
+local function frKind(k) return FR_KIND[k] or k end
+local function frTime(text, t) return t and os.date("%Hh%M", t) or text end
 
 return {
   en = {
@@ -56,6 +59,13 @@ return {
     secWorking = "Working",
     secDone = "Done, not opened yet",
     whyPermission = "asks for a permission or asks you a question",
+    whyLimit = "stopped: the account reached its usage limit",
+    secLimit = "Stopped by the usage limit",
+    panelClose = "Close (or click the button again)",
+    limitResetTitle = "Limit reset: relaunch it",
+    limitUntil = function(kind, at) return ("%s limit reached · resets at %s"):format(kind, at) end,
+    limitReady = function(kind, at) return ("%s limit reset at %s · relaunch it"):format(kind, at) end,
+    stopped = function(n) return n .. " stopped" end,
     agents = function(n) return n .. plural(n, " agent", " agents") .. " in the background" end,
     noSessions = "No session working, done or waiting",
     dismissHint = "⌥-click a waiting session to drop it until its next turn",
@@ -65,6 +75,14 @@ return {
     handoffReady = "Hand-off ready in “%s”: read the brief, then press Enter",
     handoffStarted = "Hand-off started in “%s”",
     ringEmpty = "no\nsession",
+    panelTitle = "Sessions",
+    agentsRunning = function(n) return n .. plural(n, " agent", " agents") .. " running" end,
+    inTurn = "In a turn",
+    lastReport = "last report:",
+    panelOlder = function(n) return n .. plural(n, " session", " sessions") .. " done over a day ago, not opened" end,
+    panelHelp = "Click: open · ⌥-click: drop",
+    panelNext = "Next waiting (⌃⌥N)",
+    panelMore = "More…",
     menuNotes = "Notes for agents…",
     notesTitle = "Notes for agents: “%s”",
     notesPrompt = "What this account has that the others don't (connectors, tools…). Agents read it before handing a task over.",
@@ -122,6 +140,13 @@ return {
     secWorking = "En cours",
     secDone = "Finies, pas encore ouvertes",
     whyPermission = "demande une permission ou te pose une question",
+    whyLimit = "arrêtée : le compte a atteint sa limite d'usage",
+    secLimit = "Arrêtées par la limite d'usage",
+    panelClose = "Fermer (ou recliquer le bouton)",
+    limitResetTitle = "Limite remise à zéro : relance-la",
+    limitUntil = function(kind, at, t) return ("limite %s atteinte · repart à %s"):format(frKind(kind), frTime(at, t)) end,
+    limitReady = function(kind, at, t) return ("limite %s remise à zéro à %s · relance-la"):format(frKind(kind), frTime(at, t)) end,
+    stopped = function(n) return n .. (n > 1 and " arrêtées" or " arrêtée") end,
     agents = function(n) return n .. plural(n, " agent", " agents") .. " en arrière-plan" end,
     noSessions = "Aucune session en cours, finie ou en attente",
     dismissHint = "⌥-clic sur une session qui t'attend : la retirer jusqu'à son prochain tour",
@@ -131,6 +156,14 @@ return {
     handoffReady = "Passation prête dans « %s » : relis le brief, puis Entrée",
     handoffStarted = "Passation lancée dans « %s »",
     ringEmpty = "aucune\nsession",
+    panelTitle = "Sessions",
+    agentsRunning = function(n) return n .. plural(n, " agent actif", " agents actifs") end,
+    inTurn = "Tour en cours",
+    lastReport = "dernier point :",
+    panelOlder = function(n) return n .. plural(n, " session finie", " sessions finies") .. " il y a plus d'un jour, pas ouverte" .. plural(n, "", "s") end,
+    panelHelp = "Clic : ouvrir · ⌥-clic : retirer",
+    panelNext = "Suivante qui t'attend (⌃⌥N)",
+    panelMore = "Plus…",
     menuNotes = "Notes pour les agents…",
     notesTitle = "Notes pour les agents : « %s »",
     notesPrompt = "Ce que ce compte a et pas les autres (connecteurs, outils…). Les agents le lisent avant de lui passer une tâche.",

@@ -30,14 +30,25 @@ stacks their windows under a tab bar drawn by [Hammerspoon](https://www.hammersp
   of a turn, or a turn that ended on something only you can give (a choice, an
   answer: Claude says so in the summary it writes after each turn). A done
   session leaves the count when you open it.
-- **Find them**: click a tab's badges for its sessions, with what each one
-  waits for; click one to open it right there, in its account. The red
-  `! 2 · 3 h` button before `+` appears when sessions wait for you (2, the
-  oldest for 3 h): it lists them across all accounts, oldest first, then the
-  working and done ones; click a section's title to fold it. `⌃⌥N` opens the
-  next one waiting.
-  ⌥-click one you won't answer now to drop it until its next turn. The same
-  list sits in the menu bar (✳︎).
+- **Find them**: the sessions panel lists them, one row per session, in three
+  groups: waiting for you (oldest first, with what each one waits for),
+  working (with how many background agents are still running, and its last
+  report), and done but not opened (with what it did). Each row shows its
+  account and how long ago. Click a row to open that session right there, in
+  its account; ⌥-click one you won't answer now to drop it until its next
+  turn. Sessions done over a day ago are only counted. The panel opens from
+  the red `! 2 · 3 h` button before `+` (shown when sessions wait for you: 2,
+  the oldest for 3 h), from the menu bar icon (✳︎), or, for one account, from
+  its tab's badges. It stays open while you work: click the same button
+  again, or its ×, to close it. `⌃⌥N` opens the next
+  session waiting. The menu bar icon's menu (accounts, sign-in, settings) is
+  under ⌥-click, or the panel's "More…". `panel = false` in the config brings
+  back the plain menus. With `panelWhenIdle = 60`, the panel opens by itself,
+  larger, when the Mac has been left alone a minute: leave it open and follow
+  your sessions from across the room (any key or a click closes it).
+  A session stopped by the account's usage limit is listed first, in red,
+  with when the limit resets; a notification says so, and another when it
+  has reset and the session can be relaunched (a click opens it).
 - **Session ring**: `⌃⌥⇧⌘R` (or a mouse button) opens your latest sessions of
   all accounts in a ring around the pointer; flick toward one to open it.
   [More](#session-ring).
@@ -217,8 +228,8 @@ new session reports back to the one that sent it.
 - **Sessions**: every 30 s, and when Claude rewrites a session file, Claude
   Tabs also reads the session files of the last 24 h (title, and the summary
   Claude writes after each turn: blocked or not, and what it needs from you),
-  and the dates of each session's transcript files in `~/.claude/projects`: a
-  background agent whose file was written in the last 3 min is at work. A
+  and each session's transcript files in `~/.claude/projects`: a background
+  agent is at work until it hands its report back or ends its turn. A
   session opens with Claude's own `claude://code/continue?session=…` link,
   sent to its account's instance.
 
@@ -244,8 +255,8 @@ More detail and the pitfalls met on the way: [docs/how-it-works.md](docs/how-it-
 ## Limits
 
 - Only **Code** sessions are counted, not chat conversations.
-- A background agent quiet for more than 3 min (a long command) counts as
-  stopped until it writes again.
+- A background agent that stopped without handing back (killed, crashed)
+  counts as at work for up to 20 min after its last write.
 - Usage needs Claude's menu bar icon to be visible (not hidden behind the notch
   or by a menu bar manager). Until the last day before a reset, or a reset
   seen in the history, its time is only known to the day (`~Fri`).
