@@ -211,9 +211,10 @@ that still works or waits for you stays.
 ## Session ring
 
 `src/ring.lua`, built by `init.lua` with what it needs (the list, how to open
-a session, colours). The list: every account's `local_*.json` sorted by date,
-then the newest ones read until `ringCount` are not archived, sorted by
-`lastActivityAt`. The ring started as its own Hammerspoon module and opened in
+a session, colours). The list: the `ringCount` sessions with the latest
+`lastActivityAt`, not archived. Files are read newest first by date, until one
+is older than the last activity kept: focusing a session rewrites its file, so
+the date alone let an old session you just looked at push out an active one. The ring started as its own Hammerspoon module and opened in
 ~380 ms: decoding the whole file (~200 KB, with dozens of nested `"title"`
 keys from MCP tools). It now reads `sessionId`, `isArchived`,
 `lastActivityAt` and the session's title (the `"title"` just before

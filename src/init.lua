@@ -698,9 +698,17 @@ function M.recentSessions(n)
     end
   end
   table.sort(files, function(a, b) return a.mt > b.mt end)
+  -- By last activity, not file date: focusing a session rewrites its file, so
+  -- an old session just looked at is newer on disk than one active since.
+  -- A file is written at least when its activity changes (activity <= date),
+  -- so reading by date can stop once a file is older than the n-th activity.
   local out = {}
+  local function nth()
+    table.sort(out, function(a, b) return a.at > b.at end)
+    return out[n] and out[n].at or 0
+  end
   for _, f in ipairs(files) do
-    if #out >= n then break end
+    if #out >= n and f.mt * 1000 < nth() then break end
     local info = quickInfo(f.path, f.mt)
     if info and not info.archived then
       local e = { id = info.id, title = info.title, at = info.activity or f.mt * 1000, p = f.p }
@@ -710,7 +718,8 @@ function M.recentSessions(n)
       out[#out + 1] = e
     end
   end
-  table.sort(out, function(a, b) return a.at > b.at end)
+  nth()
+  for i = #out, n + 1, -1 do out[i] = nil end
   return out
 end
 
