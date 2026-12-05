@@ -30,6 +30,7 @@ return function(deps)
     { state = "attention", title = S.secWaiting, color = "#E8A33C" },
     { state = "working", title = S.secWorking, color = "#5E9BFF" },
     { state = "done", title = S.secDone, color = "#34C759" },
+    { state = "seen", title = S.secSeen, color = "#A98BFF" },
   }
 
   local CSS = [[
@@ -41,18 +42,21 @@ html,body{margin:0;background:transparent;font:13px -apple-system,system-ui;colo
 .head{display:flex;justify-content:space-between;padding:9px 14px;border-bottom:1px solid var(--line)}
 .head b{font-weight:600}.head span{color:var(--sub)}
 #close{color:var(--mute);text-decoration:none;margin-left:12px;font-size:15px;line-height:1}#close:hover{color:var(--fg)}
-.g{padding:8px 14px 2px;font-size:11px;font-weight:500}
+.g{padding:10px 14px 3px;font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.05em}
 .r{padding:6px 14px;border-bottom:1px solid var(--line)}
 .r:hover{background:var(--hover)}
 .t{display:flex;justify-content:space-between;gap:10px}
 .t b{font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .m{color:var(--mute);white-space:nowrap;font-size:12px}
 .d{color:var(--sub);font-size:12px;margin-top:1px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.seen b{font-weight:400}.seen .d{color:var(--mute)}
+.hide{display:inline-block;margin-left:8px;padding:0 6px;border-radius:5px;color:var(--mute);border:1px solid var(--line)}
+.hide:hover{color:var(--fg);background:var(--hover)}
 .a{color:#5E9BFF}.old{padding:8px 14px;color:var(--mute);font-size:11px}
 .foot{padding:8px 14px 9px;color:var(--mute);font-size:11px;display:flex;justify-content:space-between;border-top:1px solid var(--line)}
-.foot a{color:var(--sub);text-decoration:none;margin-left:12px}.foot a:hover{color:var(--fg)}
+.foot span{white-space:nowrap}.foot a{color:var(--sub);text-decoration:none;margin-left:12px}.foot a:hover{color:var(--fg)}
 .empty{padding:14px;color:var(--sub)}
-.big{font-size:16px}.big .head{padding:12px 18px}.big .g{font-size:13px;padding:10px 18px 3px}
+.big{font-size:16px}.big .head{padding:12px 18px}.big .g{font-size:14px;padding:12px 18px 4px}
 .big .r{padding:8px 18px}.big .m{font-size:14px}.big .d{font-size:14px}
 .big .old,.big .foot{font-size:13px;padding:10px 18px}
 ]]
@@ -60,7 +64,7 @@ html,body{margin:0;background:transparent;font:13px -apple-system,system-ui;colo
   local SCRIPT = [[
 const post = m => { try { webkit.messageHandlers.claudeTabsPanel.postMessage(m); } catch (e) {} };
 document.querySelectorAll('.r').forEach(el => el.addEventListener('click', ev =>
-  post({action: ev.altKey ? 'dismiss' : 'open', i: +el.dataset.i})));
+  post({action: ev.altKey || ev.target.classList.contains('hide') ? 'dismiss' : 'open', i: +el.dataset.i})));
 ['next', 'more', 'close'].forEach(id => { const a = document.getElementById(id);
   if (a) a.addEventListener('click', ev => { ev.preventDefault(); post({action: id}); }); });
 const box = document.querySelector('.box');
@@ -72,7 +76,7 @@ new ResizeObserver(() => post({action: 'height', h: box.scrollHeight})).observe(
   local function html()
     local all = deps.entries(account)
     local now = hs.timer.secondsSinceEpoch() * 1000
-    local by, older, counts = { limit = {}, attention = {}, working = {}, done = {} }, 0, {}
+    local by, older, counts = { limit = {}, attention = {}, working = {}, done = {}, seen = {} }, 0, {}
     for _, e in ipairs(all) do
       if e.state == "done" and now - (e.at or now) > OLD_DONE_MS then older = older + 1
       elseif e.limit then table.insert(by.limit, e)
@@ -83,6 +87,7 @@ new ResizeObserver(() => post({action: 'height', h: box.scrollHeight})).observe(
     table.sort(by.limit, function(a, b) return (a.at or 0) < (b.at or 0) end)
     table.sort(by.working, function(a, b) return (a.at or 0) > (b.at or 0) end)
     table.sort(by.done, function(a, b) return (a.at or 0) > (b.at or 0) end)
+    table.sort(by.seen, function(a, b) return (a.at or 0) > (b.at or 0) end)
     for st, l in pairs(by) do counts[st] = #l end
 
     rows = {}
@@ -95,7 +100,7 @@ new ResizeObserver(() => post({action: 'height', h: box.scrollHeight})).observe(
     if counts.done > 0 then sum[#sum + 1] = esc(S.done(counts.done)) end
     local title = S.panelTitle .. (account and all[1] and (" · " .. all[1].p.label) or "")
     h[#h + 1] = "<div class='head'><b>" .. esc(title) .. "</b><span>" .. table.concat(sum, " · ") .. "<a href='#' id='close' title='" .. esc(S.panelClose) .. "'>×</a></span></div><div class='list'>"
-    if #by.limit + #by.attention + #by.working + #by.done == 0 then
+    if #by.limit + #by.attention + #by.working + #by.done + #by.seen == 0 then
       h[#h + 1] = "<div class='empty'>" .. esc(S.noSessions) .. "</div>"
     end
     for _, g in ipairs(GROUPS) do
@@ -114,8 +119,10 @@ new ResizeObserver(() => post({action: 'height', h: box.scrollHeight})).observe(
             if g.state == "limit" and line then line = "<span style='color:#FF453A'>" .. line .. "</span>" end
           end
           h[#h + 1] = string.format(
-            "<div class='r' data-i='%d'><div class='t'><b>%s</b><span class='m'><span style='color:%s'>%s</span> · %s</span></div>%s</div>",
-            #rows, esc(e.title), esc(e.p.color or "#999"), esc(e.p.label), esc(deps.ago(e.at or now)),
+            "<div class='r%s' data-i='%d'><div class='t'><b>%s</b><span class='m'><span style='color:%s'>%s</span> · %s%s</span></div>%s</div>",
+            g.state == "seen" and " seen" or "", #rows, esc(e.title), esc(e.p.color or "#999"), esc(e.p.label), esc(deps.ago(e.at or now)),
+            g.state == "working" and ""
+              or ("<span class='hide' title='" .. esc(g.state == "seen" and S.panelHideSeen or S.panelHide) .. "'>✓</span>"),
             line and ("<div class='d'>" .. line .. "</div>") or "")
         end
       end
@@ -138,7 +145,17 @@ new ResizeObserver(() => post({action: 'height', h: box.scrollHeight})).observe(
         scr = s:frame(); break
       end
     end
-    scr = scr or (hs.mouse.getCurrentScreen() or hs.screen.mainScreen()):frame()
+    if not scr then
+      -- On no screen (on an edge): the nearest one, not the mouse's.
+      local best
+      for _, sc in ipairs(hs.screen.allScreens()) do
+        local f = sc:fullFrame()
+        local dx = math.max(f.x - anchor.x, 0, anchor.x - (f.x + f.w))
+        local dy = math.max(f.y - anchor.y, 0, anchor.y - (f.y + f.h))
+        if not best or dx + dy < best then best, scr = dx + dy, sc:frame() end
+      end
+    end
+    scr = scr or hs.screen.mainScreen():frame()
     local w = width()
     local x = math.max(scr.x + MARGIN, math.min(anchor.x - w / 2, scr.x + scr.w - w - MARGIN))
     local y = anchor.y + 6

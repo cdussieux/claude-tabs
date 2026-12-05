@@ -35,11 +35,14 @@ stacks their windows under a tab bar drawn by [Hammerspoon](https://www.hammersp
   working (with how many background agents are still running, and its last
   report), and done but not opened (with what it did). Each row shows its
   account and how long ago. Click a row to open that session right there, in
-  its account; ⌥-click one you won't answer now to drop it until its next
-  turn. Sessions done over a day ago are only counted. The panel opens from
+  its account. Its ✓ (or ⌥-click on the row) hides one you have dealt
+  with, or won't answer now: it moves to "Seen" until its next turn. A ✓ on
+  a "Seen" row takes it off the panel until its next turn. Sessions done over a day ago are only counted. The panel opens from
   the red `! 2 · 3 h` button before `+` (shown when sessions wait for you: 2,
   the oldest for 3 h), from the menu bar icon (✳︎), or, for one account, from
-  its tab's badges. It stays open while you work: click the same button
+  its tab's badges. Below them, dimmed, every other session you have not
+  archived ("Seen"), latest first: it leaves the list when you archive or
+  delete it in Claude. It stays open while you work: click the same button
   again, or its ×, to close it. `⌃⌥N` opens the next
   session waiting. The menu bar icon's menu (accounts, sign-in, settings) is
   under ⌥-click, or the panel's "More…". `panel = false` in the config brings
@@ -144,11 +147,12 @@ open in a ring around the pointer. Each slice shows the session's title, its
 account in the tab's colour, how long ago it was active, and its state:
 `!` waiting for you, `⋯` working, `✓` done and not opened yet. Move toward a
 slice, then click (or press the shortcut again) to open that session in its
-account; a closed account is started first. Esc, right-click or a click in the
-middle closes the ring.
+account; a closed account is started first. The `✳︎` in the middle toggles the
+sessions panel: click it, or press the shortcut again without moving. Esc or
+right-click closes the ring.
 
 It works best on a mouse button: press it, flick toward a session, press
-again.
+again. Press it twice without moving to open or close the panel.
 
 - **Logitech mice (Logi Options+)**: pick a button (the middle button, a thumb
   button, the gesture button, the MX Master 4's haptic panel…), choose

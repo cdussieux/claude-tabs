@@ -321,6 +321,7 @@ local AGENT_MAX = 1200     -- seconds: an agent silent this long has stopped
 local MAIN_ACTIVE = 60     -- seconds
 local DISMISS_KEY = "claudeTabs.dismissed"
 local dismissed = {}       -- session id -> lastTurnEdgeAt of the turn you dropped
+                           -- ("seen:" .. id: hidden from "Seen" too)
 local fileCache = {}       -- session file -> { mtime, info }
 local projectDirs = {}     -- CLI session id -> { dir, at }
 
@@ -368,6 +369,20 @@ local function decodeSession(path)
   return info
 end
 
+-- Archived? Without decoding the whole file (most old sessions are archived).
+local archivedFile
+do
+  local cache = {}   -- session file -> { mtime, archived }
+  function archivedFile(path)
+    local mt = mtime(path)
+    local c = cache[path]
+    if c and c.mtime == mt then return c.archived end
+    local a = (readFile(path) or ""):find('"isArchived":true', 1, true) ~= nil
+    cache[path] = { mtime = mt, archived = a }
+    return a
+  end
+end
+
 -- The folder of ~/.claude/projects that holds a session's conversation.
 local function projectDir(info)
   local cli = info.cli
@@ -389,12 +404,15 @@ end
 
 -- When a conversation line was written (s), from its "timestamp" (UTC). The
 -- file's date is not enough: opening an old session rewrites its files.
-local UTC_OFFSET = os.time() - os.time(os.date("!*t"))
-local function stampOf(line)
-  local y, mo, d, h, mi, se = line:match('"timestamp":"(%d+)%-(%d+)%-(%d+)T(%d+):(%d+):(%d+)')
-  if not y then return nil end
-  return os.time({ year = tonumber(y), month = tonumber(mo), day = tonumber(d),
-    hour = tonumber(h), min = tonumber(mi), sec = tonumber(se), isdst = false }) + UTC_OFFSET
+local stampOf
+do
+  local UTC_OFFSET = os.time() - os.time(os.date("!*t"))
+  function stampOf(line)
+    local y, mo, d, h, mi, se = line:match('"timestamp":"(%d+)%-(%d+)%-(%d+)T(%d+):(%d+):(%d+)')
+    if not y then return nil end
+    return os.time({ year = tonumber(y), month = tonumber(mo), day = tonumber(d),
+      hour = tonumber(h), min = tonumber(mi), sec = tonumber(se), isdst = false }) + UTC_OFFSET
+  end
 end
 
 -- Does the conversation end with Claude's final answer (or is it mid-turn)?
@@ -420,6 +438,8 @@ end
 -- Claude ends it with "You've hit your 5-hour limit · resets 5:10pm (…)", or
 -- the turn is cut off after the "Usage limit reached" warning.
 -- Returns false, or { kind = "5-hour", resets = "5:10pm", at = s or nil }.
+local cutByLimit
+do
 local limitCache = {}   -- conversation file -> { mtime, hit }
 
 -- "5:10pm" said at `said` (s): the next such time after it.
@@ -434,7 +454,7 @@ local function resetTime(txt, said)
   return t
 end
 
-local function cutByLimit(path, mt)
+function cutByLimit(path, mt)
   local c = limitCache[path]
   if c and c.mtime == mt then return c.hit end
   local hit = false
@@ -464,6 +484,7 @@ local function cutByLimit(path, mt)
   end
   limitCache[path] = { mtime = mt, hit = hit }
   return hit
+end
 end
 
 -- Is this background agent still at work? Its last message from Claude says:
@@ -515,7 +536,7 @@ local function buildView(p)
   local now = hs.timer.secondsSinceEpoch()
   local nowms = now * 1000
   local view, cliOf = {}, {}
-  local candidates = {}
+  local candidates, older, seen = {}, {}, {}
   for cli, h in pairs(p.sessions) do
     if h.file then cliOf[h.file] = cli; candidates[h.file] = true end
   end
@@ -527,7 +548,8 @@ local function buildView(p)
         if name:match("^local_.+%.json$") then
           local path = dir .. "/" .. name
           local mt = mtime(path)
-          if mt and (now - mt) * 1000 < RECENT_MS then candidates[path] = true end
+          if mt and (now - mt) * 1000 < RECENT_MS then candidates[path] = true
+          elseif mt then older[#older + 1] = path end
         end
       end
     end
@@ -572,21 +594,40 @@ local function buildView(p)
         end
         e.at, e.edge = k.edge, k.edge
       end
-      if e.state then view[#view + 1] = e end
+      if e.state then view[#view + 1] = e
+      elseif dismissed["seen:" .. (k.id or "")] ~= k.edge then
+        e.state, e.at, e.edge = "seen", math.max(k.edge, k.activity), k.edge
+        seen[#seen + 1] = e
+      end
+    end
+  end
+  -- The other sessions, until archived or deleted: seen, nothing new.
+  for _, path in ipairs(older) do
+    if not archivedFile(path) then
+      local k = decodeSession(path)
+      if k and not k.archived and dismissed["seen:" .. (k.id or "")] ~= k.edge then
+        seen[#seen + 1] = { id = k.id, title = k.title, agents = 0, p = p, detail = k.detail,
+          task = k.task, state = "seen", at = math.max(k.edge, k.activity), edge = k.edge }
+      end
     end
   end
   -- A scheduled task starts a new session each run: of its finished runs, show
   -- only the latest (older runs still show while they work or wait for you).
   local latest = {}
-  for _, e in ipairs(view) do
-    if e.task and (e.at or 0) > (latest[e.task] or 0) then latest[e.task] = e.at or 0 end
-  end
-  for i = #view, 1, -1 do
-    local e = view[i]
-    if e.task and e.state == "done" and not e.limit and (e.at or 0) < latest[e.task] then
-      table.remove(view, i)
+  for _, l in ipairs({ view, seen }) do
+    for _, e in ipairs(l) do
+      if e.task and (e.at or 0) > (latest[e.task] or 0) then latest[e.task] = e.at or 0 end
     end
   end
+  for _, l in ipairs({ view, seen }) do
+    for i = #l, 1, -1 do
+      local e = l[i]
+      if e.task and (e.state == "done" or e.state == "seen") and not e.limit and (e.at or 0) < latest[e.task] then
+        table.remove(l, i)
+      end
+    end
+  end
+  p.seen = seen
   -- Sessions the hooks know of, whose file was not found (yet).
   for cli, h in pairs(p.sessions) do
     if not h.file then
@@ -1379,16 +1420,37 @@ end
 
 -- Take a session off the lists (from another script): a waiting one
 -- until its next turn, a finished one as read.
+-- Hide a session from the waiting, stopped and done lists until its next turn
+-- (it shows under "Seen" meanwhile). A session at work stays.
 function M.dismissEntry(profileId, sessionId)
   local p = byId[profileId]
   if not p or not sessionId then return end
+  local edge
   for _, e in ipairs(p.view or {}) do
-    if e.id == sessionId and e.edge then M.dismiss(p.id, sessionId, e.edge); return end
+    if e.id == sessionId and e.edge then edge = e.edge end
   end
   for cli, h in pairs(p.sessions) do
-    if h.file and h.file:find(sessionId, 1, true) and h.state == "done" then p.sessions[cli] = nil end
+    if h.file and h.file:find(sessionId, 1, true) and h.state ~= "working" then
+      local k = decodeSession(h.file)
+      edge = edge or (k and k.edge)
+      p.sessions[cli] = nil
+    end
   end
-  saveSessions(); buildView(p); draw()
+  if not edge then
+    for _, c in pairs(fileCache) do
+      if c.info and c.info.id == sessionId then edge = c.info.edge end
+    end
+  end
+  saveSessions()
+  if edge then M.dismiss(p.id, sessionId, edge) else buildView(p); draw() end
+end
+
+-- Hide a seen session from the panel until its next turn.
+function M.hideSeen(profileId, sessionId, edge)
+  dismissed["seen:" .. sessionId] = edge or 0
+  hs.settings.set(DISMISS_KEY, dismissed)
+  local p = byId[profileId]
+  if p then buildView(p) end
 end
 
 -- Drop a waiting session from the lists until its next turn.
@@ -1722,7 +1784,8 @@ function M.showIdlePanel()
   for _, p in ipairs(profiles) do if p.view and #p.view > 0 then any = true end end
   if not any then return false end
   local bar = zone().bar
-  M.panel.open({ x = bar.x + bar.w, y = bar.y + bar.h }, nil, { big = true })
+  -- Just inside the bar: its right edge is often the screen's, already outside it.
+  M.panel.open({ x = bar.x + bar.w - 1, y = bar.y + bar.h - 1 }, nil, { big = true })
   return true
 end
 
@@ -2011,10 +2074,12 @@ function M.onChange(fn) M.listeners[#M.listeners + 1] = fn end
 local lastSig
 -- A session stopped by the usage limit: say so once, then again when the
 -- limit has reset and it can be relaunched. A click opens it.
+local notifyLimits
+do
 local LIMIT_KEY = "claudeTabs.limitNotified"
 local limitNotified = hs.settings.get(LIMIT_KEY) or {}
 
-local function notifyLimits()
+function notifyLimits()
   if cfg.limitNotifications == false then return end
   local changed, keep = false, {}
   for _, p in ipairs(profiles) do
@@ -2039,6 +2104,7 @@ local function notifyLimits()
     if not keep[k] and not keep[base] and not keep[base .. ":ready"] then limitNotified[k], changed = nil, true end
   end
   if changed then hs.settings.set(LIMIT_KEY, limitNotified) end
+end
 end
 
 local function notifyChange()
@@ -2545,12 +2611,15 @@ function M.start()
         for _, p in ipairs(profiles) do
           if not accountId or p.id == accountId then
             for _, e in ipairs(p.view or {}) do if e.id then out[#out + 1] = e end end
+            for _, e in ipairs(p.seen or {}) do out[#out + 1] = e end
           end
         end
         return out
       end,
       open = function(e) M.openSession(e.p.id, e.id) end,
-      dismiss = function(e) M.dismissEntry(e.p.id, e.id) end,
+      dismiss = function(e)
+        if e.state == "seen" then M.hideSeen(e.p.id, e.id, e.edge) else M.dismissEntry(e.p.id, e.id) end
+      end,
       nextWaiting = function() M.nextWaiting() end,
       more = function(at) M.moreMenu(at) end,
       S = S, ago = agoText,
@@ -2746,6 +2815,7 @@ function M.start()
     M.ring = dofile(DIR .. "/ring.lua")({
       entries = function() return M.recentSessions(cfg.ringCount or 6) end,
       open = function(e) M.openSession(e.p.id, e.id) end,
+      center = function() M.queueMenu() end,
       colors = COLORS, glyphs = GLYPHS, ago = agoText, empty = S.ringEmpty,
     })
     local hk = cfg.ringHotkey or { mods = { "ctrl", "alt", "shift", "cmd" }, key = "R" }

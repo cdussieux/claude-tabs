@@ -1,12 +1,14 @@
 -- Session ring: your latest Code sessions, all accounts mixed, in a ring
 -- around the pointer (config.ringHotkey, ⌃⌥⇧⌘R by default; a mouse button can
 -- send it, e.g. through Logi Options+). Move toward a slice, then left-click
--- or press the shortcut again to open that session in its account. Esc,
--- right-click or a click in the middle closes it.
+-- or press the shortcut again to open that session in its account. The ✳︎ in
+-- the middle toggles the sessions panel: click it, or press the shortcut again
+-- without moving. Esc or right-click closes the ring.
 --
 -- Built by init.lua: dofile(".../ring.lua")(deps), where deps gives
 --   entries()  -> { { id, title, at (ms), state?, p = profile }, … }, newest first
 --   open(e)    opens that session
+--   center()   what the middle does (toggles the sessions panel)
 --   colors, glyphs: by state; ago(ms) -> "3 min"; empty: text when there is none
 
 return function(deps)
@@ -17,7 +19,7 @@ return function(deps)
   local FONT = ".AppleSystemUIFont"
   local SIZE = R_OUT * 2 + 4
 
-  local canvas, tap, escKey, center, entries, selected
+  local canvas, tap, escKey, center, entries, selected, inCenter
 
   local function color(hex, alpha)
     local c = hs.drawing.color.asRGB({ hex = hex or "#D97757" })
@@ -86,12 +88,14 @@ return function(deps)
     end
     els[#els + 1] = {
       type = "circle", center = { x = SIZE / 2, y = SIZE / 2 }, radius = R_IN - 6,
-      fillColor = { white = 0.08, alpha = 0.85 }, strokeColor = { white = 1, alpha = 0.25 },
+      fillColor = inCenter and color("#D97757", 0.92) or { white = 0.08, alpha = 0.85 },
+      strokeColor = { white = 1, alpha = inCenter and 0.9 or 0.25 }, strokeWidth = inCenter and 2 or 1,
       action = "strokeAndFill",
     }
     els[#els + 1] = {
       type = "text", text = hs.styledtext.new(n == 0 and deps.empty or "✳︎", {
-        font = { name = FONT, size = n == 0 and 11 or 20 }, color = color("#D97757"),
+        font = { name = FONT, size = n == 0 and 11 or 20 },
+        color = inCenter and { white = 1 } or color("#D97757"),
         paragraphStyle = { alignment = "center" },
       }),
       frame = { x = SIZE / 2 - 40, y = SIZE / 2 - (n == 0 and 15 or 13), w = 80, h = 32 },
@@ -99,11 +103,17 @@ return function(deps)
     canvas:replaceElements(els)
   end
 
+  -- Whether a point is in the middle (the ✳︎).
+  local function middle(pos)
+    local dx, dy = pos.x - center.x, pos.y - center.y
+    return dx * dx + dy * dy < R_IN * R_IN
+  end
+
   -- The slice under a point, if any.
   local function pick(pos)
     local dx, dy = pos.x - center.x, pos.y - center.y
     local n = #entries
-    if n == 0 or dx * dx + dy * dy < R_IN * R_IN then return nil end
+    if n == 0 or middle(pos) then return nil end
     local a = math.atan(dx, -dy)          -- 0 at the top, clockwise
     if a < 0 then a = a + 2 * math.pi end
     return math.floor((a + math.pi / n) / (2 * math.pi / n)) % n + 1
@@ -125,6 +135,7 @@ return function(deps)
     entries = deps.entries()
     selected = nil
     place()
+    inCenter = true                       -- the pointer starts in the middle
     if canvas then canvas:delete() end
     canvas = hs.canvas.new({ x = center.x - SIZE / 2, y = center.y - SIZE / 2, w = SIZE, h = SIZE })
     canvas:level(hs.canvas.windowLevels.popUpMenu)
@@ -140,8 +151,9 @@ return function(deps)
 
   local function choose()
     local e = selected and entries[selected]
+    local mid = inCenter
     M.close()
-    if e then deps.open(e) end
+    if e then deps.open(e) elseif mid and deps.center then deps.center() end
   end
 
   function M.isOpen() return tap ~= nil end
@@ -156,11 +168,13 @@ return function(deps)
       function(ev)
         local t = ev:getType()
         if t == T.mouseMoved then
-          local s = pick(hs.mouse.absolutePosition())
-          if s ~= selected then selected = s; draw() end
+          local pos = hs.mouse.absolutePosition()
+          local s, m = pick(pos), middle(pos)
+          if s ~= selected or m ~= inCenter then selected, inCenter = s, m; draw() end
           return false
         elseif t == T.leftMouseDown then
-          selected = pick(hs.mouse.absolutePosition())
+          local pos = hs.mouse.absolutePosition()
+          selected, inCenter = pick(pos), middle(pos)
           hs.timer.doAfter(0, choose)
         elseif t == T.rightMouseDown then
           hs.timer.doAfter(0, M.close)
@@ -175,7 +189,7 @@ return function(deps)
   function M.snapshot(path, i)
     local shown = tap ~= nil
     if not shown then build() end
-    if i then selected = i; draw() end
+    if i then selected, inCenter = i, false; draw() end
     local ok = canvas:imageFromCanvas():saveToFile(path)
     if not shown then canvas:delete(); canvas = nil end
     return ok

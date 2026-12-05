@@ -196,6 +196,14 @@ turn was cut after the "Usage limit reached" warning, the session is listed
 first, in red, with the reset time (read once per file change), and a
 notification is sent once, then once more when the reset time has passed.
 
+Every other session that is not archived is listed last, dimmed ("Seen"),
+by its last activity: a session leaves the panel when you archive or delete
+it, or until its next turn when you hide it with its ✓ (kept with the other
+dropped turns, as `seen:<id>`). These rows are kept apart (`p.seen`), so the tab badges, the menu
+bar and `sessionList()` do not count them. Session files older than a day are
+only searched for `"isArchived":true` (most are archived), and each file is
+read again only when it changes.
+
 A scheduled task starts a new session at each run (`scheduledTaskId` in the
 session file). Of its finished runs only the latest is listed; an older run
 that still works or waits for you stays.
@@ -214,7 +222,9 @@ only when that fails. The state comes from what the tabs already computed.
 
 The ring is a canvas at the pointer, moved back inside the screen near an
 edge. While it is open an event tap swallows clicks (a click never reaches
-the window under it); Esc, right-click or the middle closes it. Opening a
+the window under it); Esc or right-click closes it. The middle (lit at first,
+as the pointer starts there) closes it and toggles the sessions panel at the
+pointer, like the menu bar item. Opening a
 session in a closed account starts that account first, waits for its window,
 then sends `claude://code/continue?session=…`.
 
